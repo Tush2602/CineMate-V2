@@ -322,8 +322,10 @@ Brute-force scoring across 27,766 movies takes ~400ms on GPU, ~30-60s on CPU. Pr
 B.Tech Electrical Engineering 2028 batch, PEC Chandigarh
 Aspiring ML / Data Scientist with strong interest in production ML systems
 
+- 🌐 **Portfolio:** [tushar-joshi.online](https://tushar-joshi.online)
 - 🔗 **GitHub:** [github.com/Tush2602](https://github.com/Tush2602)
 - 💼 **LinkedIn:** [Tushar Joshi](https://www.linkedin.com/in/tushar-joshi-47a5a9311)
+  
 ---
 
 ## 📄 License
