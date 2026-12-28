@@ -400,11 +400,14 @@ div[data-testid="stMetric"] {
     padding: 16px !important;
 }
 div[data-testid="stMetricValue"] { color: var(--gold) !important; }
-[data-testid="collapsedControl"] {
-    display: block !important;
+
+/* Header is hidden above; keep the button that reopens the sidebar */
+[data-testid="stExpandSidebarButton"],
+[data-testid="collapsedControl"] {   /* name used by older Streamlit versions */
     visibility: visible !important;
     opacity: 1 !important;
 }
+[data-testid="stExpandSidebarButton"] * { color: var(--gold) !important; }
 </style>
 """, unsafe_allow_html=True)
 
