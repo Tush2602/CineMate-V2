@@ -5,7 +5,7 @@ import torch.nn as nn
 class CollaborativeTower(nn.Module):
     def __init__(self, num_users, num_movies, embed_dim=128, output_dim=64, dropout=0.2):
         super().__init__()
-        self.user_embedding  = nn.Embedding(num_users,  embed_dim)
+        self.user_embedding  = nn.Embedding(num_users, embed_dim)
         self.movie_embedding = nn.Embedding(num_movies, embed_dim)
 
         self.mlp = nn.Sequential(

@@ -35,7 +35,7 @@ def build_index(model, device, collection_name: str = COLLECTION_NAME):
     print("Building ChromaDB index")
     print(f"Collection : {collection_name}")
     print(f"Store path : {CHROMA_DIR}")
-    print(f"Embed dim  : {EMBED_DIM}")
+    print(f"Embed dim : {EMBED_DIM}")
     print("=" * 55)
 
     client = get_client()

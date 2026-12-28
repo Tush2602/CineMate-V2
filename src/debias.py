@@ -33,7 +33,7 @@ def log_popularity_penalty(scores, popularity_lookup, alpha=0.5):
 
 
 def diverse_rerank(top_candidates, movies_clean, top_k=10, lambda_diversity=0.3, max_per_genre=3):
-    if not top_candidates:
+    if not top_candidates:    #movies already selected from the popularity-adjusted ranking.
         return []
 
     # Build genre lookup
@@ -46,7 +46,7 @@ def diverse_rerank(top_candidates, movies_clean, top_k=10, lambda_diversity=0.3,
             movie_genres[row['movie_idx']] = set()
 
     selected = []
-    genre_counts  = {}
+    genre_counts = {}
     remaining = list(top_candidates)
 
     while len(selected) < top_k and remaining:

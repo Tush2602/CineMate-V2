@@ -10,16 +10,16 @@ class TwoTowerModel(nn.Module):
         super().__init__()
 
         self.cf_tower = CollaborativeTower(
-            num_users  = num_users,
+            num_users = num_users,
             num_movies = num_movies,
-            embed_dim  = embed_dim,
+            embed_dim = embed_dim,
             output_dim = tower_output_dim,
-            dropout    = dropout
+            dropout = dropout
         )
         self.content_tower = ContentTower(
-            bert_dim   = 768,
+            bert_dim = 768,
             output_dim = tower_output_dim,
-            dropout    = dropout
+            dropout = dropout
         )
 
         self.norm = nn.LayerNorm(tower_output_dim)
@@ -42,11 +42,11 @@ class TwoTowerModel(nn.Module):
         )
 
     def forward(self, user_idx, movie_idx):
-        cf_out        = self.norm(self.cf_tower(user_idx, movie_idx))
+        cf_out = self.norm(self.cf_tower(user_idx, movie_idx))
         movie_content = self.content_embeddings[movie_idx]
-        content_out   = self.norm(self.content_tower(movie_content))
-        interaction   = cf_out * content_out
-        combined      = torch.cat([cf_out, content_out, interaction], dim=-1)
+        content_out = self.norm(self.content_tower(movie_content))
+        interaction = cf_out * content_out
+        combined = torch.cat([cf_out, content_out, interaction], dim=-1)
         return self.fusion(combined).squeeze(-1)
 
     def get_user_embeddings(self, user_idx):

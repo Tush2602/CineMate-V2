@@ -44,53 +44,35 @@ for alpha in [0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0]:
         ndcg_scores = []
 
         with torch.no_grad():
-            for user_idx in tqdm(
-                eval_users,
-                desc=f"alpha={alpha} lam={lam}",
-                leave=False
-            ):
-                seen    = rec.user_positive_sets.get(
-                    user_idx, set()
-                )
-                u_t     = torch.full(
-                    (NUM_MOVIES,), user_idx,
-                    dtype=torch.long
-                ).to(rec.device)
-                scores  = rec.model(
-                    u_t, all_movies
-                ).cpu().numpy()
+            for user_idx in tqdm(eval_users, desc=f"alpha={alpha} lam={lam}", leave=False):
+                seen = rec.user_positive_sets.get(user_idx, set())
+                u_t = torch.full((NUM_MOVIES,), user_idx, dtype=torch.long).to(rec.device)
+                scores  = rec.model(u_t, all_movies).cpu().numpy()
 
                 final = apply_full_debias(
                     scores,
                     rec.popularity_lookup,
                     rec.movies_df,
                     seen,
-                    top_k           = 10,
-                    alpha           = alpha,
-                    candidate_pool  = 100,
+                    top_k = 10,
+                    alpha = alpha,
+                    candidate_pool = 100,
                     lambda_diversity= lam,
-                    max_per_genre   = 3
+                    max_per_genre = 3
                 )
                 all_recs[user_idx] = final
 
-                relevant = test_relevant.get(
-                    user_idx, set()
-                )
-                ndcg_scores.append(
-                    ndcg_at_k(final, relevant)
-                )
+                relevant = test_relevant.get(user_idx, set())
+                ndcg_scores.append(ndcg_at_k(final, relevant))
 
-        unique_movies = len(set(
-            m for recs in all_recs.values()
-            for m in recs
-        ))
+        unique_movies = len(set(m for recs in all_recs.values() for m in recs))
         coverage = unique_movies / NUM_MOVIES
 
         results.append({
-            'alpha'      : alpha,
-            'lambda'     : lam,
-            'ndcg'       : np.mean(ndcg_scores),
-            'coverage'   : coverage,
+            'alpha': alpha,
+            'lambda' : lam,
+            'ndcg': np.mean(ndcg_scores),
+            'coverage' : coverage,
             'unique_movies': unique_movies,
         })
 
@@ -102,8 +84,6 @@ for alpha in [0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0]:
 # Find sweet spot
 df = pd.DataFrame(results)
 print("\nBest configurations:")
-print(df[df['coverage'] >= 0.10].sort_values(
-    'ndcg', ascending=False
-).head(5).to_string())
+print(df[df['coverage'] >= 0.10].sort_values('ndcg', ascending=False).head(5).to_string())
 
 df.to_csv("models/debias_tuning.csv", index=False)

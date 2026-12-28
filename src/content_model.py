@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 
 class ContentTower(nn.Module):
-    def __init__(self, bert_dim=768, output_dim=32, dropout=0.2):
+    def __init__(self, bert_dim=768, output_dim=64, dropout=0.2):
         super().__init__()
 
         self.bert_dim =bert_dim

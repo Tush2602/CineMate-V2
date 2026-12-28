@@ -6,25 +6,19 @@ from sqlalchemy.orm import sessionmaker
 #Getting the project root path 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-DB_DIR   = os.path.join(DATA_DIR, "db")
+DB_DIR = os.path.join(DATA_DIR, "db")
 os.makedirs(DB_DIR, exist_ok=True)
 
 DB_PATH = os.path.join(DB_DIR, "cinemate.db")
 DB_URL = f"sqlite:///{DB_PATH}"
 
-
-engine = create_engine(DB_URL,
-                      connect_args={"check_same_thread": False},
-                      echo=False
-                      )
+engine = create_engine(DB_URL, connect_args={"check_same_thread": False}, echo=False)
 
 #Session
-SessionLocal =sessionmaker(bind=engine,
-                           autocommit=False,
-                           autoflush=False)
+SessionLocal =sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
 #base -> all orm models inherit from this
-Base = declarative_base()
+Base = declarative_base()   #Creates the parent class for SQLAlchemy ORM models.
 
 def get_db():
     db = SessionLocal()

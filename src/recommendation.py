@@ -25,17 +25,17 @@ TAIL_BLACKLIST = {1650, 17752, 22664, 26211, 19598, 1015, 24792, 24793, 24378, 5
 
 class Recommender:
     def __init__(self):
-        self.model              = None
-        self.movies_clean       = None
-        self.movies_df          = None
-        self.idx2movie          = None
-        self.movie2idx          = None
+        self.model = None
+        self.movies_clean = None
+        self.movies_df = None
+        self.idx2movie = None
+        self.movie2idx = None
         self.user_positive_sets = None
-        self.constants          = None
-        self.popularity_lookup  = None
-        self.content_emb_norm   = None
-        self.head_mask          = None
-        self.tail_mask          = None
+        self.constants = None
+        self.popularity_lookup = None
+        self.content_emb_norm = None
+        self.head_mask = None
+        self.tail_mask = None
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     def load(self, model_type: str = "two_tower"):
@@ -94,10 +94,10 @@ class Recommender:
 
         else:
             self.model = NCFModel(
-                num_users  = NUM_USERS,
+                num_users = NUM_USERS,
                 num_movies = NUM_MOVIES,
-                embed_dim  = 64,
-                dropout    = 0.2,
+                embed_dim = 64,
+                dropout = 0.2,
             )
             ckpt_path = os.path.join(MODELS_DIR, "ncf_best.pth")
 
@@ -281,10 +281,10 @@ class Recommender:
                 movie = self.movies_clean.loc[idx]
                 results.append({
                     "movie_idx": idx,
-                    "title"    : str(movie.get("title", "")),
-                    "genres"   : str(movie.get("genres_clean", "")),
-                    "tmdb_id"  : int(movie.get("tmdbId", 0)),
-                    "score"    : scores.get(idx, 0.0),
+                    "title" : str(movie.get("title", "")),
+                    "genres": str(movie.get("genres_clean", "")),
+                    "tmdb_id": int(movie.get("tmdbId", 0)),
+                    "score" : scores.get(idx, 0.0),
                 })
             else:
                 results.append({
