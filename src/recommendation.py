@@ -1,5 +1,6 @@
 import os
 import sys
+import math
 import pickle
 import numpy as np
 import pandas as pd
@@ -18,8 +19,7 @@ from src.cf_model import NCFModel
 from src.debias import build_popularity_lookup
 
 HEAD_TAIL_PERCENTILE = 60   # movies below 60th pct popularity → tail
-HEAD_SLOTS = 7
-TAIL_SLOTS = 3
+HEAD_RATIO = 0.7            # 7 head / 3 tail slots at top_k=10
 ANCHOR_TOP_N = 50   # top-N scored movies used to build user content profile
 TAIL_BLACKLIST = {1650, 17752, 22664, 26211, 19598, 1015, 24792, 24793, 24378, 5915, 23577, 24146, 3962, 6641, 6713, 10963, 21424, 18959, 24791, 25571, 5231, 7682, 8636, 13554, 19116, 19273, 19521, 22297, 2315, 6393, 6727, 6728, 6729, 7679, 7951, 7953, 7954, 7958, 8601, 13375, 13689, 15711, 20237, 21131, 22443, 22452, 22455, 22456, 22457, 25746}
 
@@ -31,6 +31,7 @@ class Recommender:
         self.idx2movie = None
         self.movie2idx = None
         self.user_positive_sets = None
+        self.low_rated = None
         self.constants = None
         self.popularity_lookup = None
         self.content_emb_norm = None
@@ -56,6 +57,15 @@ class Recommender:
         # User history
         with open(os.path.join(PROCESSED_DATA_DIR, "user_positive_sets.pkl"), "rb") as f:
             self.user_positive_sets = pickle.load(f)
+
+        # Films rated below the positive threshold (optional file)
+        low_rated_path = os.path.join(PROCESSED_DATA_DIR, "low_rated.npz")
+        if os.path.exists(low_rated_path):
+            with np.load(low_rated_path) as data:
+                self.low_rated = (data["offsets"], data["movies"])
+        else:
+            print("[WARN] low_rated.npz not found: films users rated poorly may be recommended. "
+                  "Run: python src/build_low_rated.py")
 
         # Movie metadata — two copies: indexed (fast lookup) + unindexed (genre search)
         movies_path = os.path.join(PROCESSED_DATA_DIR, "movies_clean.parquet")
@@ -100,9 +110,14 @@ class Recommender:
                 dropout = 0.2,
             )
             ckpt_path = os.path.join(MODELS_DIR, "ncf_best.pth")
+            if not os.path.exists(ckpt_path):
+                ckpt_path = os.path.join(MODELS_DIR, "ncf_best.pkl")   # saved by notebook 04
 
         checkpoint = torch.load(ckpt_path, map_location=self.device)
-        self.model.load_state_dict(checkpoint["model_state"])
+        # Notebook 04 named the embedding layers user_embeddings / movie_embeddings
+        state = {k.replace("_embeddings.weight", "_embedding.weight"): v
+                 for k, v in checkpoint["model_state"].items()}
+        self.model.load_state_dict(state)
         self.model.to(self.device)
         self.model.eval()
 
@@ -115,25 +130,64 @@ class Recommender:
     def recommend(self, user_idx: int, top_k: int = 10, strategy: str = "brute_force") -> list:
         return self._recommend_brute(user_idx, top_k)
 
+    def seen_movies(self, user_idx: int) -> set:
+        """Every film the user has rated in the training data, liked or not."""
+        seen = set(self.user_positive_sets.get(user_idx, ()))
+        if self.low_rated is not None:
+            offsets, movies = self.low_rated
+            if 0 <= user_idx < len(offsets) - 1:
+                seen.update(movies[offsets[user_idx]:offsets[user_idx + 1]].tolist())
+        return seen
+
+    def liked_movies(self, user_idx: int, limit: int = 10) -> list:
+        """Films the user rated highly, strongest model score first."""
+        liked = [int(m) for m in self.user_positive_sets.get(user_idx, ())]
+        if not liked:
+            return []
+        scores = self._score_all(user_idx)
+        liked.sort(key=lambda m: scores[m], reverse=True)
+        return self._enrich(liked[:limit], {})
+
+    def popular(self, limit: int = 20) -> list:
+        """Most rated films in the training data."""
+        top = np.argsort(self.popularity_lookup)[::-1][:limit].tolist()
+        return self._enrich(top, {m: round(float(self.popularity_lookup[m]), 4) for m in top})
+
+    def recommend_by_genres(self, genres: list, top_k: int = 10) -> list:
+        """
+        Cold start: rank films by genre match, popularity and content similarity
+        to the best-known films in the requested genres.
+        """
+        wanted = {g.lower() for g in genres}
+        movie_idxs, matches = [], []
+        for m, text in zip(self.movies_df["movie_idx"], self.movies_df["genres_clean"]):
+            film_genres = set(str(text).lower().split())
+            overlap = len(wanted & film_genres)
+            if overlap and m not in TAIL_BLACKLIST:
+                movie_idxs.append(int(m))
+                # Mostly "has the genres asked for", with a small preference for few extras
+                matches.append(0.8 * overlap / len(wanted) + 0.2 * overlap / len(wanted | film_genres))
+        if not movie_idxs:
+            return []
+
+        movie_idxs = np.array(movie_idxs)
+        match = np.array(matches)
+        popularity = self.popularity_lookup[movie_idxs]
+
+        anchors = movie_idxs[np.argsort(match + popularity)[::-1][:ANCHOR_TOP_N]]
+        profile = F.normalize(self.content_emb_norm[torch.from_numpy(anchors)].mean(dim=0, keepdim=True), dim=1)
+        sim = (self.content_emb_norm[torch.from_numpy(movie_idxs)] @ profile.T).squeeze(1).numpy()
+        sim = (sim - sim.min()) / (sim.max() - sim.min() + 1e-8)
+
+        score = 0.45 * match + 0.45 * popularity + 0.1 * sim
+        order = np.argsort(score)[::-1][:top_k]
+        top = movie_idxs[order].tolist()
+        return self._enrich(top, {m: round(float(score[i]), 4) for m, i in zip(top, order)})
+
     def recommend_tail_only(self, user_idx: int, top_k: int = 7) -> list:
-        NUM_MOVIES = self.constants["NUM_MOVIES"]
-        seen = self.user_positive_sets.get(user_idx, set())
-
-        # Score all movies
-        all_movies = torch.arange(NUM_MOVIES).to(self.device)
-        user_tensor = torch.full((NUM_MOVIES,), user_idx, dtype=torch.long).to(self.device)
-        with torch.no_grad():
-            scores = self.model(user_tensor, all_movies).cpu().numpy()
-
-        masked = scores.copy()
-        for m in seen:
-            if m < len(masked):
-                masked[m] = -np.inf
-
-        # Build user content profile from top-N anchor movies
-        anchor_idxs  = np.argsort(masked)[::-1][:ANCHOR_TOP_N].copy()
-        anchor_embs  = self.content_emb_norm[torch.tensor(anchor_idxs, dtype=torch.long)] 
-        user_profile = F.normalize(anchor_embs.mean(dim=0, keepdim=True), dim=1)
+        seen = self.seen_movies(user_idx)
+        masked = self._mask_seen(self._score_all(user_idx), seen)
+        user_profile = self._build_user_profile(masked)
 
         # Restrict to tail movies not already seen
         tail_indices = np.where(self.tail_mask)[0].copy()
@@ -217,12 +271,14 @@ class Recommender:
         return F.normalize(anchor_embs.mean(dim=0, keepdim=True), dim=1)
 
     def _recommend_brute(self, user_idx: int, top_k: int) -> list:
-        seen = self.user_positive_sets.get(user_idx, set())
+        head_slots = math.ceil(top_k * HEAD_RATIO)
+        tail_slots = top_k - head_slots
+        seen = self.seen_movies(user_idx)
         scores = self._score_all(user_idx)
         masked = self._mask_seen(scores, seen)
         head_scores = masked.copy()
         head_scores[~self.head_mask] = -np.inf
-        head_recs = np.argsort(head_scores)[::-1][:HEAD_SLOTS].copy().tolist()
+        head_recs = np.argsort(head_scores)[::-1][:head_slots].copy().tolist()
 
         user_profile = self._build_user_profile(masked)
 
@@ -240,7 +296,7 @@ class Recommender:
 
             # Pass 1 — genre diverse
             for t_local in sorted_local:
-                if len(tail_recs) >= TAIL_SLOTS:
+                if len(tail_recs) >= tail_slots:
                     break
                 m = int(tail_indices[t_local])
                 if m in already_used:
@@ -255,9 +311,9 @@ class Recommender:
                     used_genres |= m_genres
 
             # Pass 2 — fill remaining if genre diversity exhausted
-            if len(tail_recs) < TAIL_SLOTS:
+            if len(tail_recs) < tail_slots:
                 for t_local in sorted_local:
-                    if len(tail_recs) >= TAIL_SLOTS:
+                    if len(tail_recs) >= tail_slots:
                         break
                     m = int(tail_indices[t_local])
                     if m not in already_used:

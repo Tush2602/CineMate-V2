@@ -1,6 +1,7 @@
 ﻿aiohttp
 chromadb
 fastapi
+huggingface_hub
 numpy
 pandas
 pydantic

@@ -13,7 +13,7 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 PROCESSED_DATA_DIR = os.path.join(DATA_DIR, "processed")
 
 EMBED_PATH = os.path.join(PROCESSED_DATA_DIR, "content_embeddings.pt")
-CONTENT_PATH = os.path.join(PROCESSED_DATA_DIR, "content_strings.csv")
+CONTENT_PATH = os.path.join(PROCESSED_DATA_DIR, "movie_content.csv")
 
 def compute_embeddings(batch_size=64, max_length = 128, force=False):
     if os.path.exists(EMBED_PATH) and not force:

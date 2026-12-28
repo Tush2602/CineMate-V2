@@ -15,8 +15,10 @@ load_dotenv()
 from db.database import get_db, init_db
 from db import crud
 from api.schemas import (RecommendationRequest, RecommendationResponse, RecommendedMovie, MovieDetail, MovieBase, 
-                         SearchResponse, SimilarMoviesResponse, FeedbackRequest, FeedbackResponse, HealthResponse,StatsResponse)
+                         SearchResponse, SimilarMoviesResponse, FeedbackRequest, FeedbackResponse, HealthResponse,StatsResponse,
+                         ColdStartRequest, ColdStartResponse)
 from src.recommendation import Recommender
+from src.download import download_large_files
 
 #paths
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -35,6 +37,9 @@ async def lifespan(app : FastAPI):
     global recommender
     print("Starting Cinemate API....")
     print()
+
+    # Fetch any model/data files that are missing
+    download_large_files()
 
     #Initialize database tables
     init_db()
@@ -75,7 +80,7 @@ app = FastAPI(title="Cinemate V2 API",
 app.add_middleware(
     CORSMiddleware,
     allow_origins = ["*"],
-    allow_credentials = True,
+    allow_credentials = False,
     allow_methods = ["*"],
     allow_headers = ["*"],
 )
@@ -181,19 +186,6 @@ def get_recommendations(user_idx: int, top_k:int = Query(10, ge=1, le=50),
     except Exception as e:
         raise HTTPException(status_code = 500, detail = f"Recommendation failed: {str(e)}")
     
-    # raw_recs = recommender.recommend(user_idx=user_idx, top_k=top_k, strategy=strategy)
-    # hydrated_recs = []
-    # for r in raw_recs:
-    #     movie_from_db = crud.get_movie_by_idx(db, r['movie_idx'])
-    #     if movie_from_db:
-    #         hydrated_recs.append({
-    #             "movie_idx": r['movie_idx'],
-    #             "score": r['score'],
-    #             "title": movie_from_db.title,
-    #             "genres": movie_from_db.genres,
-    #             "tmdb_id": movie_from_db.tmdb_id  # <--- THIS FIXES THE 0
-    #         })
-
     response_time = (time.time() - start) * 1000
 
     #build response objects
@@ -206,6 +198,7 @@ def get_recommendations(user_idx: int, top_k:int = Query(10, ge=1, le=50),
         crud.log_recommendations(db=db, user_idx=user_idx, recommendations=[{'movie_idx': r.movie_idx, "score": r.score}
                                 for r in rec_movies], model_version="two_tower", strategy=strategy)
     except Exception as e:
+        db.rollback()
         print(f"[WARN] Failed to log recommendations: {e}")
 
     return RecommendationResponse(
@@ -226,6 +219,23 @@ def post_recommendations(request:RecommendationRequest, db:Session = Depends(get
                                db =db
                                )
 
+@app.post("/recommend/cold-start", response_model=ColdStartResponse, tags=["Recommendations"])
+def cold_start_recommendations(request: ColdStartRequest):
+    if recommender is None:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    recs = recommender.recommend_by_genres(request.genres, request.top_k)
+    return ColdStartResponse(genres=request.genres,
+                             recommendations=[build_recommended_movie(i + 1, rec) for i, rec in enumerate(recs)])
+
+@app.get("/history/{user_idx}", tags=["Recommendations"])
+def get_liked_movies(user_idx: int, limit: int = Query(10, ge=1, le=50)):
+    """Films the user rated 3.5 or higher in the training data."""
+    if recommender is None:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    if user_idx < 0 or user_idx >= recommender.constants["NUM_USERS"]:
+        raise HTTPException(status_code=404, detail="user_idx out of range")
+    return {"user_idx": user_idx, "movies": recommender.liked_movies(user_idx, limit)}
+
 @app.get("/movie/{movie_idx}", response_model = MovieDetail, tags=["Movies"])
 def get_movie(movie_idx :int, db:Session= Depends(get_db)):
     movie = crud.get_movie_by_idx(db, movie_idx)
@@ -236,10 +246,11 @@ def get_movie(movie_idx :int, db:Session= Depends(get_db)):
     return movie
 
 @app.get("/similar/{movie_idx}", response_model=SimilarMoviesResponse, tags=["Movies"])
-def get_similar_movies(movie_idx : int, top_k:int =Query(10, ge=1, le=50), db:Session = Depends(get_db)):
+def get_similar_movies(movie_idx : int, top_k:int =Query(10, ge=1, le=50),
+                       user_idx: Optional[int] = Query(None, description="Leave out films this user has rated"),
+                       db:Session = Depends(get_db)):
     if recommender is None:
-        raise HTTPException(status_code=404,
-                            detail=f"Movie {movie_idx} not found")
+        raise HTTPException(status_code=503, detail="Model not loaded")
     
     # Get source movie
     source = crud.get_movie_by_idx(db, movie_idx)
@@ -251,12 +262,13 @@ def get_similar_movies(movie_idx : int, top_k:int =Query(10, ge=1, le=50), db:Se
     #use content embeddings for similarity search
     try:
         import torch
-        import torch.nn.functional as F
 
         with torch.no_grad():
             query_emb = recommender.content_emb_norm[movie_idx].unsqueeze(0)  # (1, 768)
             sims = (query_emb @ recommender.content_emb_norm.T).squeeze(0)    # (N,)
             sims[movie_idx] = -1  # exclude self
+            if user_idx is not None:
+                sims[list(recommender.seen_movies(user_idx))] = -1
             top_idxs = sims.topk(top_k).indices.tolist()
 
         candidates = crud.get_movie_by_idxs(db, top_idxs)
@@ -315,8 +327,10 @@ def get_stats(db:Session=Depends(get_db)):
     return StatsResponse(**stats)
 
 @app.get("/popular", tags=['Movies'])
-def get_popular_movies(limit:int=Query(20, ge=1, le=20), db:Session = Depends(get_db)):
-    popular = crud.get_most_recommended_movies(db, limit)
+def get_popular_movies(limit:int=Query(20, ge=1, le=50)):
+    if recommender is None:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    popular = recommender.popular(limit)
     return {
         "movies" : popular,
         "total"  : len(popular)
@@ -337,101 +351,3 @@ def root():
         "docs": "/docs",
         "health": "/health"
     }
-        
-# ── Auto-download large files from HuggingFace ────────────────────────────
-# def download_large_files():
-#     from huggingface_hub import hf_hub_download
-#     from pathlib import Path
-
-#     REPO_ID = "Tush2602/cinemate-v2"
-
-#     files = [
-#         "models/two_tower_best.pt",
-#         "data/processed/content_embeddings.pt",
-#         "data/processed/user_positive_sets.pkl",
-#         "data/processed/dataset_constants.pkl",
-#         "data/processed/movies_clean.parquet",
-#         "data/processed/popularity_lookup.npy",
-#         "data/processed/movie_content.csv",
-#         "data/processed/encoders/idx2movie.pkl",
-#         "data/processed/encoders/idx2user.pkl",
-#         "data/processed/encoders/movie2idx.pkl",
-#         "data/processed/encoders/user2idx.pkl",
-#     ]
-
-#     for file_path in files:
-#         local = Path(file_path)
-#         if not local.exists():
-#             print(f"Downloading {file_path}...")
-#             local.parent.mkdir(parents=True, exist_ok=True)
-#             hf_hub_download(
-#                 repo_id   = REPO_ID,
-#                 filename  = file_path,
-#                 local_dir = ".",
-#                 repo_type = "model"
-#             )
-#             print(f"Done: {file_path}")
-#         else:
-#             print(f"Exists: {file_path}")
-
-def download_large_files():
-    from huggingface_hub import hf_hub_download, login
-    from pathlib import Path
-    import os
-
-
-    hf_token = os.getenv("HF_TOKEN")
-    if hf_token:
-        login(token=hf_token)
-
-    REPO_ID = "Tush2602/cinemate-v2"
-    BASE_DIR = Path("/app")
-
-    files = [
-        "models/two_tower_best.pt",
-        "data/processed/content_embeddings.pt",
-        "data/processed/user_positive_sets.pkl",
-        "data/processed/dataset_constants.pkl",
-        "data/processed/movies_clean.parquet",
-        "data/processed/popularity_lookup.npy",
-        "data/processed/movie_content.csv",
-        "data/processed/encoders/idx2movie.pkl",
-        "data/processed/encoders/idx2user.pkl",
-        "data/processed/encoders/movie2idx.pkl",
-        "data/processed/encoders/user2idx.pkl",
-        "data/processed/plots/01_rating_distribution.png",
-        "data/processed/plots/02_ratings_per_user.png",
-        "data/processed/plots/03_ratings_per_movie.png",
-        "data/processed/plots/04_ratings_over_time.png",
-        "data/processed/plots/05_genre_distribution.png",
-        "data/processed/plots/06_top_tags.png",
-        "data/processed/plots/07_avg_rating_genre.png",
-        "data/processed/plots/08_ncf_training_loss.png",
-        "data/processed/plots/08_training_loss.png",
-        "data/processed/plots/09_model_comparison.png",
-        "data/processed/plots/09_ncf_comparison.png",
-        "data/processed/plots/10_ab_test_results.png",
-        "data/processed/plots/12_popularity_bias.png",
-        "data/processed/plots/13_genre_bias.png",
-        "data/processed/plots/14_personalisation.png",
-        "data/processed/plots/15_genre_diversity.png",
-        "data/processed/plots/_model_comparison.png",
-        "app/no_photo.png",
-    ]
-
-    for file_path in files:
-        local = BASE_DIR / file_path
-        if not local.exists():
-            print(f"Downloading {file_path}...")
-            local.parent.mkdir(parents=True, exist_ok=True)
-            hf_hub_download(
-                repo_id   = REPO_ID,
-                filename  = file_path,
-                local_dir = str(BASE_DIR),
-                repo_type = "model"
-            )
-            print(f"✅ Done: {file_path}")
-        else:
-            print(f"⏭️ Exists: {file_path}")
-
-download_large_files()

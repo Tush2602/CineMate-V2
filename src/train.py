@@ -227,11 +227,8 @@ def train_two_tower(args, train, constants, user_positive_sets, device):
         from src.debias import build_popularity_lookup
         popularity_lookup = build_popularity_lookup(train, NUM_MOVIES, save_path=lookup_path)
 
-    optimizer = Adam([
-        {'params': model.cf_tower.parameters(), 'lr': 1e-3},
-        {'params': model.content_tower.parameters(), 'lr': 1e-3},
-        {'params': model.fusion.parameters(), 'lr': 1e-3},
-    ], weight_decay=1e-4)
+    # All parameters, including the shared LayerNorm (model.norm)
+    optimizer = Adam(model.parameters(), lr=args.lr, weight_decay=1e-4)
 
     scheduler = ReduceLROnPlateau(
         optimizer, mode='min', patience=5,

@@ -26,7 +26,7 @@ def get_movies_by_genres(db:Session, genre:str, limit : int= 50) ->List[Movie]:
 def get_all_genres(db:Session) -> List[str]:
     movies =db.query(Movie.genres).all()
     genres = set()
-    for genre_str in movies:
+    for (genre_str,) in movies:
         if genre_str:
             for g in genre_str.split():
                 if g:
@@ -42,7 +42,7 @@ def get_or_create_users(db:Session, user_idx:int, is_cold_start : bool= False,) 
     user=  db.query(UserSession).filter(UserSession.user_idx==user_idx).first()
     if user:
         user.n_requests+=1
-        user_last_seen = datetime.now()
+        user.last_seen = datetime.now()
         db.commit()
         db.refresh(user)
         return user
@@ -100,14 +100,6 @@ def get_recommendation_stats(db:Session)-> dict:
         "catalogue_coverage": round(unique_movies / max(get_total_movies(db), 1), 4),
         "model_breakdown": {name: count for name, count in model_counts}
     }
-
-def get_most_recommended_movies(db: Session,limit: int = 20) -> List[dict]:
-    results = db.query(Recommendation.movie_idx, func.count(Recommendation.id).label('rec_count')).group_by(
-                Recommendation.movie_idx).order_by(desc('rec_count')).limit(limit).all()
-
-    return [
-        {"movie_idx": r.movie_idx, "rec_count": r.rec_count} for r in results
-    ]
 
 def log_rating(db:Session, user_idx: int, movie_idx : int, rating:float, from_rec: bool=False) -> RatingEvent:
     event = RatingEvent(

@@ -11,7 +11,7 @@ short_description: "Hybrid movie recommender with Two-Tower model"
 
 # 🎬 CineMate V2 — Hybrid Movie Recommender System
 
-> A production-grade movie recommendation engine combining Neural Collaborative Filtering with DistilBERT content embeddings, trained on MovieLens 25M with popularity-aware debiasing.
+> A production-grade movie recommendation engine combining Neural Collaborative Filtering with DistilBERT content embeddings, trained on MovieLens Latest (33M) with popularity-aware debiasing.
 
 [![Python](https://img.shields.io/badge/Python-3.11-blue)](https://python.org)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.7.1-red)](https://pytorch.org)
@@ -29,7 +29,7 @@ short_description: "Hybrid movie recommender with Two-Tower model"
 CineMate V2 is an end-to-end movie recommendation system built from scratch. It progresses through 5 model iterations — from random baselines to a hybrid Two-Tower neural architecture — and addresses the real-world challenge of **popularity bias** in collaborative filtering systems.
 
 **Key highlights:**
-- Trained on **25M ratings** from 173,134 users across 27,766 movies
+- Trained on **25.9M ratings** (filtered from MovieLens Latest, 33.8M) from 173,134 users across 27,766 movies
 - **Two-Tower hybrid** — CF tower + DistilBERT content tower fused via element-wise product
 - **+79.9% NDCG@10** improvement over SVD baseline
 - **17.9% catalogue coverage** via content-similar tail injection (vs 0.63% raw model)
@@ -52,7 +52,7 @@ CineMate V2 is an end-to-end movie recommendation system built from scratch. It 
 - Negative Sampling: Tail-biased (p_tail=0.4)
 - Scheduler: ReduceLROnPlateau (patience=5)
 
-**Inference — 7/3 Head/Tail Split:**
+**Inference — 70/30 Head/Tail Split (7/3 at top_k=10):**
 - Head (7 slots): Top-7 by model score among ≥60th percentile popularity movies
 - Tail (3 slots): Top-3 by cosine similarity to user content profile
 
@@ -65,8 +65,10 @@ CineMate V2 is an end-to-end movie recommendation system built from scratch. It 
 | Random | 0.0019 | 0.0018 | 0.0004 |
 | Popularity | 0.0845 | 0.0749 | 0.0225 |
 | SVD | 0.0669 | 0.0607 | 0.0221 |
-| NCF | 0.1252 | 0.1135 | 0.0283 |
-| **Two-Tower (ours)** | **0.1203** | **0.1092** | **0.0286** |
+| NCF | **0.1252** | **0.1135** | 0.0283 |
+| Two-Tower (deployed) | 0.1203 | 0.1092 | **0.0286** |
+
+> Plain NCF is slightly ahead on NDCG and Precision (Two-Tower is 3.9% lower on NDCG). Two-Tower is deployed because it combines collaborative and content signals; the same DistilBERT embeddings power tail injection, similar films and cold start.
 
 **Debiasing Results:**
 
@@ -95,6 +97,8 @@ CineMate-V2/
 │   ├── debias.py                 # Popularity lookup + debiasing utils
 │   ├── embeddings.py             # DistilBERT embedding precomputation
 │   ├── chroma_db.py              # ChromaDB ANN index (optional)
+│   ├── download.py               # Fetches missing data/models from HuggingFace
+│   ├── build_low_rated.py        # Builds low_rated.npz from train.parquet
 │   ├── precompute_recs.py        # Placeholder for offline rec precomputation
 │   └── tune_debias.py            # Debiasing hyperparameter tuning
 │
@@ -103,7 +107,7 @@ CineMate-V2/
 │   └── schemas.py                # Pydantic request/response schemas
 │
 ├── app/                          # Streamlit frontend
-│   ├── claude_updated.py         # Main UI — Home, Search, About, New Profile
+│   ├── streamlit_app.py          # Main UI — Home, Search, About, New Profile
 │   └── no_photo.png              # Fallback poster placeholder
 │
 ├── db/                           # Database layer
@@ -117,30 +121,27 @@ CineMate-V2/
 │   ├── 02 preprocessing.ipynb    # Data cleaning + feature engineering
 │   ├── 03 baseline_SVD.ipynb     # SVD + Random + Popularity baselines
 │   ├── 04 neural cf.ipynb        # NCF — NDCG@10: 0.1252
-│   ├── 05 two tower.ipynb        # Two-Tower — NDCG@10: 0.1203
-│   ├── 06 ab_test.ipynb          # A/B test — debiased vs raw
-│   ├── 07_business_impact.ipynb  # Business metrics analysis
-│   ├── 08_bias_fairness.ipynb    # Popularity + genre bias analysis
-│   └── 09_recommendation_analysis.ipynb  # Coverage + diversity analysis
+│   └── 05 two tower.ipynb        # Two-Tower — NDCG@10: 0.1203
 │
-├── data/
+├── data/                         # Not in repo — see Quick Start step 3
 │   ├── processed/
-│   │   ├── plots/                # Training + evaluation visualisations (in repo)
-│   │   ├── encoders/             # user2idx, movie2idx mappings (in repo)
-│   │   ├── movies_clean.parquet  # Movie metadata (in repo)
-│   │   ├── dataset_constants.pkl # NUM_USERS, NUM_MOVIES (in repo)
-│   │   ├── popularity_lookup.npy # Normalised popularity scores (in repo)
-│   │   ├── content_embeddings.pt # DistilBERT embeddings (NOT in repo — 212MB)
-│   │   ├── train.parquet         # Training ratings (NOT in repo — large)
-│   │   └── user_positive_sets.pkl# User history (NOT in repo — large)
-│   └── raw/                      # MovieLens 25M raw files (NOT in repo)
+│   │   ├── plots/                # Training + evaluation visualisations
+│   │   ├── encoders/             # user2idx, movie2idx mappings
+│   │   ├── movies_clean.parquet  # Movie metadata
+│   │   ├── dataset_constants.pkl # NUM_USERS, NUM_MOVIES
+│   │   ├── popularity_lookup.npy # Normalised popularity scores
+│   │   ├── content_embeddings.pt # DistilBERT embeddings (~81MB)
+│   │   ├── train.parquet         # Training ratings
+│   │   ├── user_positive_sets.pkl# Films each user liked (rating ≥ 3.5)
+│   │   └── low_rated.npz         # Films each user rated below 3.5
+│   └── raw/                      # MovieLens Latest raw files
 │
-├── models/
-│   ├── two_tower_best.pt         # Trained weights (NOT in repo — 700MB)
-│   ├── two_tower_results.json    # Evaluation metrics (in repo)
-│   ├── ncf_results.json          # NCF metrics (in repo)
-│   ├── svd_baseline_results.json # SVD metrics (in repo)
-│   └── *_training_history.csv    # Loss curves (in repo)
+├── models/                       # Not in repo — see Quick Start step 3
+│   ├── two_tower_best.pt         # Trained weights (~380MB)
+│   ├── two_tower_results.json    # Evaluation metrics
+│   ├── ncf_results.json          # NCF metrics
+│   ├── svd_baseline_results.json # SVD metrics
+│   └── *_training_history.csv    # Loss curves
 │
 ├── Dockerfile
 ├── docker-compose.yml
@@ -180,9 +181,10 @@ cp .env.example .env
 
 > **Note:** Large files are not included in this repo due to size constraints.
 >
-> - Download MovieLens 25M from [grouplens.org](https://grouplens.org/datasets/movielens/25m/)
+> - Download MovieLens Latest (`ml-latest`) from [grouplens.org](https://grouplens.org/datasets/movielens/latest/) into `data/raw/ml-latest/`
 > - Run preprocessing notebooks in order: `01 EDA → 02 preprocessing → 03 baseline → 04 NCF → 05 Two-Tower`
-> - Or download preprocessed files + trained model from [HuggingFace](https://huggingface.co/Tush2602/cinemate-v2)
+> - Run `python src/build_low_rated.py` so films users rated poorly are not recommended
+> - Or let the API download the preprocessed files and trained model on first start, from [HuggingFace](https://huggingface.co/Tush2602/cinemate-v2)
 
 ### 4. Initialise Database
 
@@ -199,7 +201,7 @@ uvicorn api.app:app --reload --port 8000
 
 **Terminal 2 — Streamlit:**
 ```bash
-streamlit run app/claude_updated.py
+streamlit run app/streamlit_app.py
 ```
 
 Open `http://localhost:8501`
@@ -216,7 +218,7 @@ API: `http://localhost:8000`
 UI: `http://localhost:8501`
 
 > Docker uses CPU-only PyTorch. Inference will be slower (~30-60s) compared to GPU setup.
-> Ensure `data/` and `models/` directories are populated before running.
+> Missing files are downloaded into `data/` and `models/` on first start.
 
 ---
 
@@ -227,8 +229,10 @@ UI: `http://localhost:8501`
 | GET | `/health` | API health check |
 | GET | `/recommend/{user_idx}` | Top-K personalised recommendations |
 | GET | `/recommend/gems/{user_idx}` | Tail-debiased hidden gems |
+| POST | `/recommend/cold-start` | Genre-based recommendations for new users |
+| GET | `/history/{user_idx}` | Films the user rated highly |
 | GET | `/similar/{movie_idx}` | Content-similar movies |
-| GET | `/search` | Full-text movie search |
+| GET | `/search` | Movie title search |
 | GET | `/popular` | Most rated movies |
 | GET | `/stats` | Recommendation analytics |
 | POST | `/feedback` | Log user rating |
@@ -240,7 +244,7 @@ UI: `http://localhost:8501`
 
 | Parameter | Value |
 |-----------|-------|
-| Dataset | MovieLens 25M |
+| Dataset | MovieLens Latest (33.8M ratings, July 2023) |
 | Train ratings | 25,868,311 |
 | Test ratings | 795,563 |
 | Users | 173,134 |
@@ -295,7 +299,7 @@ Brute-force scoring across 27,766 movies takes ~400ms on GPU, ~30-60s on CPU. Pr
 | Frontend | Streamlit |
 | Vector Store | ChromaDB (optional ANN) |
 | Containerisation | Docker + Docker Compose |
-| Data | MovieLens 25M (GroupLens) |
+| Data | MovieLens Latest (GroupLens) |
 | Poster API | TMDB API (free tier) |
 
 ---
@@ -309,10 +313,6 @@ Brute-force scoring across 27,766 movies takes ~400ms on GPU, ~30-60s on CPU. Pr
 | `03 baseline_SVD` | SVD + Random + Popularity baselines |
 | `04 neural cf` | Neural Collaborative Filtering — NDCG@10: 0.1252 |
 | `05 two tower` | Two-Tower hybrid — training, evaluation, model comparison |
-| `06 ab_test` | A/B test — debiased vs raw recommendations |
-| `07 business_impact` | Business metrics — CTR simulation, coverage analysis |
-| `08 bias_fairness` | Popularity + genre bias quantification |
-| `09 recommendation_analysis` | Coverage, diversity, personalisation analysis |
 
 ---
 

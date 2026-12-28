@@ -1,5 +1,5 @@
 import os
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
@@ -27,10 +27,20 @@ def get_db():
     finally:
         db.close()
 
+def _migrate_recommendations(table):
+    """Older databases have a UNIQUE index on user_idx, which blocks logging more than one row per user."""
+    for index in inspect(engine).get_indexes(table.name):
+        if index["unique"] and index["column_names"] == ["user_idx"]:
+            with engine.begin() as conn:
+                conn.execute(text(f'DROP INDEX "{index["name"]}"'))
+    for index in table.indexes:
+        index.create(bind=engine, checkfirst=True)
+
 def init_db():
     # Import models so Base knows about them
     from db import models
     Base.metadata.create_all(bind=engine)
+    _migrate_recommendations(models.Recommendation.__table__)
     print(f"Database initialised at : {DB_PATH}")
 
 if __name__ == "__main__":

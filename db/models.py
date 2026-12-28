@@ -47,7 +47,7 @@ class Recommendation(Base):
     __tablename__ = "recommendations"
 
     id= Column(Integer, primary_key=True, index=True)
-    user_idx = Column(Integer, unique=True, nullable= False, index=True)
+    user_idx = Column(Integer, nullable= False, index=True)
     movie_idx= Column(Integer, nullable=False)
     rank = Column(Integer, nullable=False)
     score = Column(Float, default=0.0)
@@ -56,7 +56,7 @@ class Recommendation(Base):
     served_at     = Column(DateTime, server_default=func.now())
 
     # Index for fast user lookup
-    __tableargs__  = (Index("idx_rec_user_served", "user_idx", "served_at"))
+    __table_args__  = (Index("idx_rec_user_served", "user_idx", "served_at"),)
     
     def __repr__(self):
         return (f"<Recommendation user = {self.user_idx}"

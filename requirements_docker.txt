@@ -1,6 +1,7 @@
 aiohttp
 chromadb
 fastapi
+huggingface_hub
 numpy
 pandas
 pydantic
@@ -10,7 +11,7 @@ python-multipart
 requests
 sqlalchemy
 streamlit
-torch --index-url https://download.pytorch.org/whl/cpu
+torch
 tqdm
 transformers
 uvicorn

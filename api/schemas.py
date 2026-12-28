@@ -34,8 +34,15 @@ class RecommendedMovie(BaseModel):
 class RecommendationRequest(BaseModel):
     user_idx : int = Field(..., ge=0, description="Encoded user index")
     top_k : int = Field(10, ge=1, le=50, description="Number of recommendations")
-    strategy : str = Field("ann", description="ann or brute force")
-    model_type : str = Field("two_tower", description="two_tower or ncf")
+    strategy : str = Field("two_tower", description="Label stored with the logged recommendations")
+
+class ColdStartRequest(BaseModel):
+    genres : List[str] = Field(..., min_length=1, max_length=20, description="Preferred genres")
+    top_k : int = Field(10, ge=1, le=50, description="Number of recommendations")
+
+class ColdStartResponse(BaseModel):
+    genres : List[str]
+    recommendations : List[RecommendedMovie]
 
 class RecommendationResponse(BaseModel):
     user_idx : int

@@ -6,9 +6,10 @@ import torch
 from torch.utils.data import Dataset
 
 class NCFDataset(Dataset):
-    def __init__(self, ratings_df, user_postive_sets, num_movies, positive_threshold =3.5, neg_sample_tries=10, use_tail_sampling=True):
+    def __init__(self, ratings_df, user_positive_sets, num_movies, positive_threshold =3.5, neg_sample_tries=10, use_tail_sampling=True, p_tail=0.4):
         self.num_movies = num_movies
-        self.user_positive_sets= user_postive_sets
+        self.user_positive_sets= user_positive_sets
+        self.p_tail = p_tail
         self.neg_sample_tries= neg_sample_tries
 
         positive_df = ratings_df[ratings_df['rating']>=positive_threshold].copy()
@@ -32,9 +33,8 @@ class NCFDataset(Dataset):
         user_idx = int(self.users[idx])
         pos_movie = int(self.movies[idx])
         seen_movies = self.user_positive_sets.get(user_idx, set())
-        P_TAIL = 0.4  
 
-        if (np.random.random() < P_TAIL and self.tail_movies is not None):
+        if (np.random.random() < self.p_tail and self.tail_movies is not None):
             neg_movie = int(np.random.choice(self.tail_movies))
         else:
             neg_movie = np.random.randint(0, self.num_movies)
@@ -42,7 +42,7 @@ class NCFDataset(Dataset):
         for _ in range(self.neg_sample_tries):
             if neg_movie not in seen_movies:
                 break
-            if (np.random.random() < P_TAIL and self.tail_movies is not None):
+            if (np.random.random() < self.p_tail and self.tail_movies is not None):
                 neg_movie = int(np.random.choice(self.tail_movies))
             else:
                 neg_movie = np.random.randint(0, self.num_movies)
@@ -77,7 +77,7 @@ class TwoTowerDataset(Dataset):
 
         print(f"Dataset size : {len(self.users)} triplets")
         print(f"Positive threshold : {positive_threshold}")
-        print(f"Tail movies (≤ p70) : {len(self.tail_movies)}")
+        print(f"Tail movies (≤ p70) : {0 if self.tail_movies is None else len(self.tail_movies)}")
         print(f"Tail sampling prob : {p_tail}")
     
 

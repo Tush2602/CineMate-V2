@@ -1,5 +1,6 @@
 import os
 import sys
+import html
 import json
 import time
 import asyncio
@@ -414,8 +415,6 @@ _defaults = {
     'page'           : 'home',
     'search_query'   : '',
     'my_list'        : [],
-    'alpha'          : 0.3,
-    'lam'            : 0.3,
     'new_user_genres': [],
 }
 for k, v in _defaults.items():
@@ -560,7 +559,7 @@ def render_movie_card(movie, rank=None, show_score=True, is_new=False, poster_da
         poster_data = get_poster(int(tmdb_id)) if tmdb_id else None
     poster_url = poster_data['poster'] if poster_data else None
 
-    safe_title   = title[:32]
+    safe_title   = html.escape(title[:32])
     short_genres = " · ".join(genres.split()[:2]) if genres else ""
 
     if poster_url:
@@ -678,7 +677,7 @@ def render_who_watching():
             st.markdown(f"""
             <div class="{cls}">
                 <div class="u-avatar">{p['icon']}</div>
-                <div class="u-name">{p['name']}</div>
+                <div class="u-name">{html.escape(p['name'])}</div>
                 <div class="u-desc">{p['desc']}</div>
             </div>""", unsafe_allow_html=True)
             if st.button("▶", key=f"p_{p['idx']}", use_container_width=True):
@@ -705,37 +704,14 @@ def get_cold_start_recs(genres, top_k=14):
     if result and result.get("recommendations"):
         return result["recommendations"]
 
-    seen, mixed = set(), []
-    for genre in genres:
-        res = api_get("/search", params={"q": genre, "limit": top_k})
-        if not res:
-            continue
-        for m in res.get("results", []):
-            mid = m.get("movie_idx")
-            if mid not in seen:
-                seen.add(mid)
-                mixed.append(m)
-            if len(mixed) >= top_k:
-                break
-        if len(mixed) >= top_k:
-            break
-
-    if not mixed:
-        pop = api_get("/popular", params={"limit": top_k})
-        if pop and pop.get("movies"):
-            mixed = [{"movie_idx": m["movie_idx"], "title": m.get("title",""),
-                      "genres": m.get("genres",""), "tmdb_id": m.get("tmdb_id",0),
-                      "score": 0, "rank": i+1}
-                     for i, m in enumerate(pop["movies"][:top_k])]
-    return mixed[:top_k]
+    pop = api_get("/popular", params={"limit": top_k})
+    return pop["movies"] if pop else []
 
 
 def page_home():
     user_idx  = st.session_state.user_idx
     is_new    = st.session_state.is_new_user
     user_name = st.session_state.user_name
-    alpha     = st.session_state.alpha
-    lam       = st.session_state.lam
     recs      = []
     all_gems  = []
 
@@ -750,7 +726,7 @@ def page_home():
     st.markdown(f"""
     <div class="hero-wrap">
         <div class="hero-eyebrow">{eyebrow}</div>
-        <div class="hero-name">{user_name if user_name else "Cinemate"}</div>
+        <div class="hero-name">{html.escape(user_name) if user_name else "Cinemate"}</div>
         <div class="hero-sub">
             {"Recommendations built from your genre preferences. Rate movies to enable full personalisation."
               if is_new else
@@ -790,11 +766,12 @@ def page_home():
     else:
         with st.spinner("Loading recommendations…"):
             try:
-                result = requests.get(
+                resp = requests.get(
                     f"{API_URL}/recommend/{user_idx}",
-                    params={"top_k": 14, "alpha": alpha, "lambda": lam},
+                    params={"top_k": 14},
                     timeout=60
-                ).json()
+                )
+                result = resp.json() if resp.status_code == 200 else None
             except Exception:
                 result = None
 
@@ -835,13 +812,17 @@ def page_home():
             tag=f"{rt:.0f}ms"
         )
 
-        # Because You Watched — Hidden Gems ke #1 se
-        source_movie = all_gems[0]['movie_idx'] if all_gems else recs[0]['movie_idx']
-        if recs:
-            similar = api_get(f"/similar/{source_movie}", params={"top_k": 7})
+        render_movie_row("More For You", recs[7:])
+
+        # Because You Watched — based on a film this user actually rated highly
+        history = api_get(f"/history/{user_idx}", params={"limit": 1})
+        if history and history.get('movies'):
+            source  = history['movies'][0]
+            similar = api_get(f"/similar/{source['movie_idx']}",
+                              params={"top_k": 7, "user_idx": user_idx})
             if similar and similar.get('similar'):
-                source = similar['source_movie']['title'][:28]
-                render_movie_row("Because You Watched", similar['similar'][:7], tag=source)
+                render_movie_row("Because You Watched", similar['similar'],
+                                 tag=source['title'][:40])
 
     # Rating
     st.markdown("<hr>", unsafe_allow_html=True)
@@ -861,7 +842,10 @@ def page_home():
                     "movie_idx": opts[sel],
                     "rating": rat, "from_rec": True
                 })
-                st.success("Saved!" if resp else "Saved locally.")
+                if resp:
+                    st.success("Saved!")
+                else:
+                    st.error("Could not save rating.")
 
 
 def page_search():
@@ -876,6 +860,14 @@ def page_search():
                           value=st.session_state.search_query)
 
     if query and len(query) >= 2:
+        gdata = api_get("/genres")
+        genre = next((g for g in (gdata or {}).get('genres', GENRE_LIST)
+                      if g.lower() == query.strip().lower()), None)
+        if genre:
+            picks = get_cold_start_recs([genre], top_k=14)
+            render_movie_row(f"Top {genre}", picks[:7])
+            render_movie_row(f"More {genre}", picks[7:])
+
         with st.spinner("Searching…"):
             result = api_get("/search", params={"q": query, "limit": 14})
 
@@ -885,7 +877,7 @@ def page_search():
             st.markdown(f"""
             <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
                 {total} results for
-                <span style="color:var(--gold)">"{query}"</span>
+                <span style="color:var(--gold)">"{html.escape(query)}"</span>
             </div>""", unsafe_allow_html=True)
 
             render_movie_row("Results", movies[:7])
@@ -902,7 +894,7 @@ def page_search():
             <div style="padding:64px;text-align:center;color:var(--muted)">
                 <div style="font-size:40px;margin-bottom:16px">🔍</div>
                 <div style="font-family:'Playfair Display',serif;font-size:16px">
-                    Nothing found for "{query}"
+                    Nothing found for "{html.escape(query)}"
                 </div>
             </div>""", unsafe_allow_html=True)
     else:
@@ -979,7 +971,7 @@ def page_new_user():
 
     with c_prev:
         av_p   = st.session_state.get('chosen_avatar', AVATARS[0])
-        nm_p   = name if name else "Your Name"
+        nm_p   = html.escape(name) if name else "Your Name"
         gn_p   = " · ".join(sel_genres[:3]) if sel_genres else "No genres selected"
         ex     = list_new_users()
         ex_txt = f"{len(ex)} custom profile{'s' if len(ex)!=1 else ''} created" if ex else ""
@@ -1044,7 +1036,7 @@ def page_about():
                         text-transform:uppercase;margin-bottom:12px">Architecture</div>
             <p style="color:#aaa;font-size:14px;line-height:1.9;margin-bottom:24px">
                 <strong style="color:#fff">Collaborative Tower</strong> — learns user-movie
-                interaction patterns from 33M ratings via a non-linear MLP (128-dim → 64-dim).<br><br>
+                interaction patterns from 25.9M ratings via a non-linear MLP (128-dim → 64-dim).<br><br>
                 <strong style="color:#fff">Content Tower</strong> — DistilBERT embeddings
                 (768-dim → 64-dim) of title + genres + genome tags for content-aware ranking.<br><br>
                 <strong style="color:#fff">Fusion</strong> — CF ⊕ Content ⊕ (CF ⊙ Content)
@@ -1076,7 +1068,7 @@ def page_about():
                 ("vs SVD",       "+79.9%", "NDCG improvement"),
                 ("vs NCF",       "−3.9%",  "marginal gap"),
                 ("Coverage",     "17.9%",  "catalogue (7/3 split)"),
-                ("Dataset",      "33M",    "ratings"),
+                ("Dataset",      "25.9M",  "training ratings"),
                 ("Users",        "173K",   "training set"),
                 ("Movies",       "27,766", "catalogue"),
                 ("Epochs",       "50",     "Two-Tower training"),
@@ -1109,7 +1101,7 @@ def page_about():
         render_section("Dataset Overview", "MovieLens 33M")
         st.markdown("""
         <p style="color:#aaa;font-size:13px;line-height:1.8;margin-bottom:24px">
-            MovieLens 33M contains 33M ratings from 173K users across 27,766 movies.
+            MovieLens Latest has 33.8M ratings. After filtering, 25.9M training ratings from 173K users across 27,766 movies remain.
             The dataset exhibits classic long-tail distribution — a small number of popular
             movies receive the majority of ratings, which motivates the debiasing strategy.
         </p>""", unsafe_allow_html=True)
@@ -1214,14 +1206,13 @@ def page_about():
         with c4:
             show_plot("15_genre_diversity.png", "Genre Diversity — After Debiasing")
 
-        render_section("A/B Test Results", "Debiased vs Raw")
+        render_section("Simulated A/B Test", "Two-Tower vs Random")
         st.markdown("""
         <p style="color:#aaa;font-size:13px;line-height:1.8;margin-bottom:20px">
-            A/B test comparing raw model recommendations vs content-similar tail injection.
-            Debiased recommendations show improved genre diversity and catalogue coverage
-            at an acceptable ranking quality cost.
+            Offline simulation on 2,000 users comparing Two-Tower recommendations
+            with random ones. No live traffic was involved.
         </p>""", unsafe_allow_html=True)
-        show_plot("10_ab_test_results.png", "A/B Test — Debiased vs Raw Model")
+        show_plot("10_ab_test_results.png", "Simulated A/B Test — Two-Tower vs Random")
 
 
 
@@ -1266,17 +1257,6 @@ def render_sidebar():
             st.session_state.is_new_user = int(uid) >= NUM_USERS_BASE
             st.session_state.page        = "home"
             st.rerun()
-
-        # st.markdown("---")
-        # st.markdown('<div class="sb-section">Debiasing</div>', unsafe_allow_html=True)
-        # alpha = st.slider("Popularity Penalty α", 0.0, 1.0,
-        #                   st.session_state.alpha, 0.1,
-        #                   help="Higher = fewer blockbusters")
-        # lam   = st.slider("Genre Diversity λ",    0.0, 1.0,
-        #                   st.session_state.lam,   0.1,
-        #                   help="Higher = more genre variety")
-        # st.session_state.alpha = alpha
-        # st.session_state.lam   = lam
 
         st.markdown("---")
         if health:
