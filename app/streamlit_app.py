@@ -456,10 +456,15 @@ def list_new_users():
 
 # API
 @st.cache_data(ttl=300)
+def _api_get_cached(endpoint, params=None):
+    r = requests.get(f"{API_URL}{endpoint}", params=params, timeout=15)
+    r.raise_for_status()
+    return r.json()
+
 def api_get(endpoint, params=None):
+    # Failures raise inside the cached function, so only good responses are cached
     try:
-        r = requests.get(f"{API_URL}{endpoint}", params=params, timeout=15)
-        return r.json() if r.status_code == 200 else None
+        return _api_get_cached(endpoint, params)
     except Exception:
         return None
 
