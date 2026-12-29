@@ -2,6 +2,7 @@ import os
 import sys
 import math
 import pickle
+from functools import lru_cache
 import numpy as np
 import pandas as pd
 import torch
@@ -20,6 +21,7 @@ from src.debias import build_popularity_lookup
 
 HEAD_TAIL_PERCENTILE = 60   # movies below 60th pct popularity → tail
 HEAD_RATIO = 0.7            # 7 head / 3 tail slots at top_k=10
+SCORE_CACHE_USERS = 256     # ~110 KB per user
 ANCHOR_TOP_N = 50   # top-N scored movies used to build user content profile
 TAIL_BLACKLIST = {1650, 17752, 22664, 26211, 19598, 1015, 24792, 24793, 24378, 5915, 23577, 24146, 3962, 6641, 6713, 10963, 21424, 18959, 24791, 25571, 5231, 7682, 8636, 13554, 19116, 19273, 19521, 22297, 2315, 6393, 6727, 6728, 6729, 7679, 7951, 7953, 7954, 7958, 8601, 13375, 13689, 15711, 20237, 21131, 22443, 22452, 22455, 22456, 22457, 25746}
 
@@ -37,6 +39,8 @@ class Recommender:
         self.content_emb_norm = None
         self.head_mask = None
         self.tail_mask = None
+        # One home page needs the same user's scores three times
+        self._score_all = lru_cache(maxsize=SCORE_CACHE_USERS)(self._compute_scores)
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     def load(self, model_type: str = "two_tower"):
@@ -247,13 +251,21 @@ class Recommender:
 
         return self._enrich(movie_idxs, scores_dict)
 
-    def _score_all(self, user_idx: int) -> np.ndarray:
-        """Score all NUM_MOVIES movies for one user. Returns raw score array."""
+    def _compute_scores(self, user_idx: int) -> np.ndarray:
+        """
+        Score all NUM_MOVIES movies for one user. Returns a read-only raw score array.
+        Call _score_all instead, which caches the result.
+        """
+        # Many trained weights are denormal (almost zero), which CPUs process extremely slowly.
+        # The setting is per thread and FastAPI uses a thread pool, so set it on every call.
+        torch.set_flush_denormal(True)
         NUM_MOVIES = self.constants["NUM_MOVIES"]
         all_movies = torch.arange(NUM_MOVIES).to(self.device)
         user_tensor = torch.full((NUM_MOVIES,), user_idx, dtype=torch.long).to(self.device)
         with torch.no_grad():
-            return self.model(user_tensor, all_movies).cpu().numpy()
+            scores = self.model(user_tensor, all_movies).cpu().numpy()
+        scores.flags.writeable = False   # shared through the cache
+        return scores
 
     def _mask_seen(self, scores: np.ndarray, seen: set) -> np.ndarray:
         """Set scores of already-seen movies to -inf."""

@@ -20,6 +20,7 @@ REQUIRED_FILES = [
 # The API still starts without these
 OPTIONAL_FILES = [
     "data/processed/low_rated.npz",
+    "data/processed/posters.db",
     "app/no_photo.png",
 ] + [f"data/processed/plots/{name}.png" for name in (
     "01_rating_distribution", "02_ratings_per_user", "03_ratings_per_movie",

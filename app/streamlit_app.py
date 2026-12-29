@@ -14,10 +14,10 @@ from dotenv import load_dotenv
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 load_dotenv()
 
+from src import posters
+
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 TMDB_API_KEY   = os.getenv("TMDB_API_KEY", "")
-TMDB_IMG       = "https://image.tmdb.org/t/p/w500"
-TMDB_BACK      = "https://image.tmdb.org/t/p/w1280"
 NEW_USERS_FILE = Path(__file__).parent / "new_users.json"
 NUM_USERS_BASE = 173134
 
@@ -473,61 +473,40 @@ def api_post(endpoint, data):
 def api_health():
     return api_get("/health")
 
-@st.cache_data(ttl=3600)
-def get_poster(tmdb_id: int):
-    if not TMDB_API_KEY or not tmdb_id:
-        return None
-    try:
-        r = requests.get(
-            f"https://api.themoviedb.org/3/movie/{tmdb_id}",
-            params={"api_key": TMDB_API_KEY}, timeout=5
-        )
-        if r.status_code != 200:
-            return None
-        d = r.json()
-        return {
-            "poster"  : f"{TMDB_IMG}{d['poster_path']}"   if d.get("poster_path")   else None,
-            "backdrop": f"{TMDB_BACK}{d['backdrop_path']}" if d.get("backdrop_path") else None,
-            "overview": d.get("overview", ""),
-            "year"    : d.get("release_date", "")[:4],
-            "rating"  : d.get("vote_average", 0),
-        }
-    except Exception:
-        return None
-
-async def _fetch_one(session, tmdb_id):
-    if not TMDB_API_KEY or not tmdb_id:
-        return tmdb_id, None
+async def _fetch_path(session, tmdb_id):
+    """Return (tmdb_id, poster_path), or None if TMDB gave no answer."""
     try:
         async with session.get(
             f"https://api.themoviedb.org/3/movie/{tmdb_id}",
             params={"api_key": TMDB_API_KEY},
             timeout=aiohttp.ClientTimeout(total=5)
         ) as r:
-            if r.status != 200:
+            if r.status == 404:
                 return tmdb_id, None
-            d = await r.json()
-            return tmdb_id, {
-                "poster"  : f"{TMDB_IMG}{d['poster_path']}"   if d.get("poster_path")   else None,
-                "backdrop": f"{TMDB_BACK}{d['backdrop_path']}" if d.get("backdrop_path") else None,
-                "overview": d.get("overview", ""),
-                "year"    : d.get("release_date", "")[:4],
-                "rating"  : d.get("vote_average", 0),
-            }
+            if r.status != 200:
+                return None
+            return tmdb_id, (await r.json()).get("poster_path")
     except Exception:
-        return tmdb_id, None
+        return None
+
+def get_posters(tmdb_ids) -> dict:
+    """{tmdb_id: poster URL}, from the local store. TMDB is only asked about films not in it."""
+    ids     = {i for i in tmdb_ids if i}
+    found   = posters.lookup(ids)
+    missing = ids - found.keys()
+    if missing and TMDB_API_KEY:
+        fetched = fetch_missing_posters(tuple(sorted(missing)))
+        found.update({i: f"{posters.IMG_URL}{p}" if p else None for i, p in fetched.items()})
+    return found
 
 @st.cache_data(ttl=3600)
-def fetch_posters_batch(tmdb_ids: tuple) -> dict:
+def fetch_missing_posters(tmdb_ids: tuple) -> dict:
     async def _all():
         async with aiohttp.ClientSession() as s:
-            return dict(await asyncio.gather(*[_fetch_one(s, t) for t in tmdb_ids]))
-    try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        return loop.run_until_complete(_all())
-    except Exception:
-        return {}
+            return await asyncio.gather(*[_fetch_path(s, t) for t in tmdb_ids])
+    paths = dict(r for r in asyncio.run(_all()) if r)
+    posters.save(paths)
+    return paths
 
 
 # STATIC
@@ -552,15 +531,10 @@ AVATARS = ["🎬","🎭","🚀","😂","👻","🌙","⚡","🔥","🎵","🌊"]
 
 # COMPONENTS
 
-def render_movie_card(movie, rank=None, show_score=True, is_new=False, poster_data=None):
-    tmdb_id = movie.get('tmdb_id') or 0
+def render_movie_card(movie, rank=None, show_score=True, is_new=False, poster_url=None):
     title   = str(movie.get('title', 'Unknown'))
     genres  = str(movie.get('genres', ''))
     score   = movie.get('score') or 0
-
-    if poster_data is None:
-        poster_data = get_poster(int(tmdb_id)) if tmdb_id else None
-    poster_url = poster_data['poster'] if poster_data else None
 
     safe_title   = html.escape(title[:32])
     short_genres = " · ".join(genres.split()[:2]) if genres else ""
@@ -610,8 +584,7 @@ def render_movie_row(title, movies, show_rank=False, tag="", mark_new=None):
     render_section(title, tag)
 
     n    = min(len(movies), 7)
-    tids = tuple(int(m.get('tmdb_id') or 0) for m in movies[:n])
-    pcache = fetch_posters_batch(tids)
+    poster_urls = get_posters(int(m.get('tmdb_id') or 0) for m in movies[:n])
 
     cols = st.columns(n, gap="small")
     for i, (col, movie) in enumerate(zip(cols, movies[:n])):
@@ -620,7 +593,7 @@ def render_movie_row(title, movies, show_rank=False, tag="", mark_new=None):
                 movie,
                 rank        = i+1 if show_rank else None,
                 is_new      = movie.get('movie_idx') in mark_new,
-                poster_data = pcache.get(int(movie.get('tmdb_id') or 0)),
+                poster_url  = poster_urls.get(int(movie.get('tmdb_id') or 0)),
             )
 
 

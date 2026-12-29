@@ -98,6 +98,8 @@ CineMate-V2/
 │   ├── embeddings.py             # DistilBERT embedding precomputation
 │   ├── chroma_db.py              # ChromaDB ANN index (optional)
 │   ├── download.py               # Fetches missing data/models from HuggingFace
+│   ├── posters.py                # Local store of TMDB poster paths
+│   ├── fetch_posters.py          # Fills the poster store from TMDB
 │   ├── build_low_rated.py        # Builds low_rated.npz from train.parquet
 │   ├── precompute_recs.py        # Placeholder for offline rec precomputation
 │   └── tune_debias.py            # Debiasing hyperparameter tuning
@@ -133,7 +135,8 @@ CineMate-V2/
 │   │   ├── content_embeddings.pt # DistilBERT embeddings (~81MB)
 │   │   ├── train.parquet         # Training ratings
 │   │   ├── user_positive_sets.pkl# Films each user liked (rating ≥ 3.5)
-│   │   └── low_rated.npz         # Films each user rated below 3.5
+│   │   ├── low_rated.npz         # Films each user rated below 3.5
+│   │   └── posters.db            # TMDB poster paths (SQLite)
 │   └── raw/                      # MovieLens Latest raw files
 │
 ├── models/                       # Not in repo — see Quick Start step 3
@@ -157,7 +160,7 @@ CineMate-V2/
 
 ### Prerequisites
 - Python 3.11+
-- CUDA GPU recommended (CPU works but ~30-60s per request)
+- CUDA GPU recommended (CPU works: ~0.5s to score a user)
 - TMDB API key — free at [themoviedb.org](https://www.themoviedb.org/settings/api)
 
 ### 1. Clone & Setup
@@ -184,6 +187,7 @@ cp .env.example .env
 > - Download MovieLens Latest (`ml-latest`) from [grouplens.org](https://grouplens.org/datasets/movielens/latest/) into `data/raw/ml-latest/`
 > - Run preprocessing notebooks in order: `01 EDA → 02 preprocessing → 03 baseline → 04 NCF → 05 Two-Tower`
 > - Run `python src/build_low_rated.py` so films users rated poorly are not recommended
+> - Run `python src/fetch_posters.py` so pages load posters without calling the TMDB API
 > - Or let the API download the preprocessed files and trained model on first start, from [HuggingFace](https://huggingface.co/Tush2602/cinemate-v2)
 
 ### 4. Initialise Database
@@ -217,7 +221,7 @@ docker-compose up
 API: `http://localhost:8000`
 UI: `http://localhost:8501`
 
-> Docker uses CPU-only PyTorch. Inference will be slower (~30-60s) compared to GPU setup.
+> Docker uses CPU-only PyTorch. Scoring a user takes ~0.5s, and repeat requests use cached scores.
 > Missing files are downloaded into `data/` and `models/` on first start.
 
 ---
@@ -276,14 +280,14 @@ New users receive genre-based recommendations via content similarity — not mod
 User ratings submitted via the app are logged to SQLite for analytics but do not retrain the model. Offline retraining is required to incorporate new signals.
 
 **5. Inference Speed**
-Brute-force scoring across 27,766 movies takes ~400ms on GPU, ~30-60s on CPU. Production systems would use ANN indexing (ChromaDB integration included but optional).
+Brute-force scoring across 27,766 movies takes ~0.5s per user on CPU (2 threads), then scores are cached. The fusion network is not a dot product, so an ANN index over the embeddings does not reproduce its ranking; a much larger catalogue would need a separate retrieval stage.
 
 ### Future Work
 
 - **Exposure-aware BPR loss** — weight loss by inverse propensity score to reduce popularity bias at training time
 - **Sequence modelling** — SASRec or BERT4Rec for richer user representations using watch history
 - **Online learning** — incorporate real-time rating feedback into model updates
-- **ANN deployment** — ChromaDB index for sub-10ms inference at scale
+- **Retrieval stage** — a dot-product candidate model with an ANN index, re-ranked by Two-Tower, for much larger catalogues
 - **A/B testing framework** — compare debiased vs raw recommendations on real engagement metrics
 
 ---

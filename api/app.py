@@ -19,6 +19,7 @@ from api.schemas import (RecommendationRequest, RecommendationResponse, Recommen
                          ColdStartRequest, ColdStartResponse)
 from src.recommendation import Recommender
 from src.download import download_large_files
+from src import posters
 
 #paths
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -87,7 +88,12 @@ app.add_middleware(
 
 #Helper function 
 def get_poster(tmdbid : int) -> Optional[str]:
-    if not TMDB_API_KEY or not tmdbid :
+    if not tmdbid:
+        return None
+    stored = posters.lookup([tmdbid])
+    if tmdbid in stored:
+        return stored[tmdbid]
+    if not TMDB_API_KEY:
         return None
     
     try: 
